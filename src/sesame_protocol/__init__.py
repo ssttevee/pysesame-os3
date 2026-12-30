@@ -81,6 +81,18 @@ class Status:
         return 100
 
     @property
+    def clutch_failed(self) -> bool:
+        return bool(self.flags & 0x01)
+
+    @property
+    def motor_critical(self) -> bool:
+        return bool(self.flags & 0x08)
+
+    @property
+    def low_battery(self) -> bool:
+        return bool(self.flags & 0x20)
+
+    @property
     def in_lock_range(self) -> bool:
         return bool(self.flags & 2)
 

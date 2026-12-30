@@ -36,6 +36,19 @@ def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], 
 - RX accepts 1–19 payload bytes per fragment, 256 assembled bytes maximum. Only initial is plaintext. After login, authenticated publishes for unsupported items consume the RX counter without emitting an event or changing cached state or pending commands. Invalid lengths for known items, repeated INITIAL, unknown opcodes, unexpected replies and authentication failures invalidate the session.
 - Session counters are independent and capped at 40 bits. Repeated challenges are refused within a client lifetime, including across resets (65,536 distinct challenge limit, then fail closed). There is no persistent replay store across process restarts or different clients. This implements the device wire format, not a new security protocol.
 
+## Sesame 5 mechanical flags
+
+Byte 6 of the seven-byte status is a bit field, not a result code.
+[CANDY HOUSE ESP32 SDK, ssm.h:29–40](https://github.com/CANDY-HOUSE/SesameSDK_ESP32_with_DemoApp/blob/3ee9ceb9a392bf1cfabdd9608034523d3cdf2ff8/main/sesame/ssm.h#L29-L40)
+and [core v0.50.0, mecha_status_5_t](https://github.com/homy-newfs8/libsesame3bt-core/blob/639f7f35f4a4f6cc37437daadf2b97e31ac52b00/lib/libsesame3bt-core/include/Sesame.h#L236-L247)
+agree on the layout. Core's `include/libsesame3bt/ClientCore.h:140–156` exposes the three flags separately.
+
+- `0x08` `motor_critical`: the SDK describes a lock/unlock operation timing out and the motor stopping. This is a device-reported fault, not proof of a particular obstruction. `0x10` `stopped` alone means unchanged angle, not failure.
+- `0x01` `clutch_failed`: core and SDK name the bit, but the SDK marks the solenoid indication unused. Expose it raw. Conservatively withhold command confirmation when set; don't diagnose a jam from it.
+- `0x20` `low_battery`: core calls it battery critical. The SDK comments <5 V; don't apply that threshold to per-cell readings or infer this bit from percentage. It does not veto success.
+
+`0x02` and `0x04` remain independent endpoints. Android `CHSesame5.kt:23–28` reads only the lock bit; [iOS CHSesame5Device.swift](https://github.com/CANDY-HOUSE/SesameSDK_iOS_with_DemoApp/blob/73ab5c103531b2d09597396b77a9456cf76f8de2/Sources/SesameSDK/Ble/SesameOS3/Sesame5/CHSesame5Device.swift#L173-L178) reads both. Neither establishes fault lifetime or command attribution. `0x03` and `0x0a` both report locked, but neither confirms motion. Adapters should remember fault indications throughout an in-flight command, even if another push clears them before acceptance. A host timeout alone leaves the outcome unknown.
+
 ## Reproduce
 
 From this checkout in a virtual environment with pip:
@@ -45,7 +58,7 @@ python -m pip install cryptography
 PYTHONPATH=src python -m unittest discover -s tests
 sh tools/check-wheel.sh
 # In the consuming environment:
-python -m pip install /opt/data/projects/sesame-protocol/dist/sesame_protocol-0.1.0-py3-none-any.whl
+python -m pip install /opt/data/projects/sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl
 ```
 
 The wheel check builds locally, installs into a new venv, checks dependencies and the typing marker, and runs the tests with isolated imports. No public package release assumed.

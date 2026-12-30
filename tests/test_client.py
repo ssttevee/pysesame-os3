@@ -18,6 +18,27 @@ class ClientTests(unittest.TestCase):
         for name in ("initial", "accepted", "settings", "open"):
             self.feed(name)
 
+    def test_faults_are_independent_of_position_and_battery(self):
+        from sesame_protocol import Status
+
+        for flags, position, clutch, critical, low in (
+            (0x03, True, True, False, False),
+            (0x0A, True, False, True, False),
+            (0x22, True, False, False, True),
+            (0x14, False, False, False, False),
+            (0x2F, None, True, True, True),
+            (0x00, None, False, False, False),
+        ):
+            with self.subTest(flags=hex(flags)):
+                status = Status(3000, 0, None, flags)
+                self.assertIs(status.locked, position)
+                self.assertIs(status.in_lock_range, bool(flags & 2))
+                self.assertIs(status.in_unlock_range, bool(flags & 4))
+                self.assertIs(status.clutch_failed, clutch)
+                self.assertIs(status.motor_critical, critical)
+                self.assertIs(status.low_battery, low)
+                self.assertEqual(status.battery_percent, 100)
+
     def test_push(self):
         from sesame_protocol import Settings, Status
 
