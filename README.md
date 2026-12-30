@@ -1,6 +1,6 @@
 # sesame-protocol
 
-MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
+MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, automatic time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
 
 ## Adapter contract
 
@@ -35,6 +35,12 @@ def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], 
 - The adapter must serialize through physical confirmation, not just until `ready` returns. Track a per-connection notification sequence at dispatch. Require both acceptance and a new matching unambiguous `Status` after dispatch (allow either order); never use cached status or target as confirmation. Bound login, reassembly, reply and confirmation waits. On lost writes, timeout, link loss or `ProtocolError`, invalidate availability, discard queued work, close the link and call `disconnect()` before reconnecting. Do not resend. Fatal input clears state immediately and latches failure until reset.
 - RX accepts 1–19 payload bytes per fragment, 256 assembled bytes maximum. Only initial is plaintext. After login, authenticated publishes for unsupported items consume the RX counter without emitting an event or changing cached state or pending commands. Invalid lengths for known items, repeated INITIAL, unknown opcodes, unexpected replies and authentication failures invalidate the session.
 - Session counters are independent and capped at 40 bits. Repeated challenges are refused within a client lifetime, including across resets (65,536 distinct challenge limit, then fail closed). There is no persistent replay store across process restarts or different clients. This implements the device wire format, not a new security protocol.
+
+## Explicit configuration
+
+`set_auto_lock(seconds)` (item 11, little-endian Int16) accepts only the [Android demo presets](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameApp/src/main/java/co/candyhouse/app/ble/LockSettings.kt#L111-L115) in `AUTO_LOCK_SECONDS`, including 0 for off. These are app choices, not an assertion about firmware limits. [Sesame 5](https://github.com/CANDY-HOUSE/SesameSDK_iOS_with_DemoApp/blob/73ab5c103531b2d09597396b77a9456cf76f8de2/Sources/SesameSDK/Ble/SesameOS3/Sesame5/CHSesame5Device.swift#L98-L108) sends only the delay. An accepted `Command.AUTO_LOCK` reply does not update settings. Require a fresh matching item 80 publish for readback; the SDK does not promise an immediate push. Preserve unknown raw values, never interpret them as disabled.
+
+`set_time(epoch_seconds)` (item 8, little-endian UInt32 Unix seconds) accepts an explicit host timestamp, not local wall time or milliseconds. The [Android OS3 lock client](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/base/CHSesameOS3LockBase.kt#L119-L124) corrects drift over three seconds at login. This library never initiates sync. `Command.TIME` success reports acceptance only. Both setters use the same readiness, packet and reply rules as motion commands and raise `ValueError` on invalid input.
 
 ## Sesame 5 mechanical flags
 
