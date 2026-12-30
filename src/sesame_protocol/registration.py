@@ -27,7 +27,9 @@ def recover_candidate(
         or response[:3] != b"\x07\x01\x00"
     ):
         raise ProtocolError(error)
-    public = key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    public = key.public_key().public_bytes(
+        Encoding.X962, PublicFormat.UncompressedPoint
+    )
     if request[1:65] != public[1:]:
         raise ProtocolError(error)
     try:

@@ -3,6 +3,7 @@
 import unittest
 
 from cryptography.hazmat.primitives.asymmetric import ec
+
 from sesame_protocol import ProtocolError
 
 INITIAL = bytes.fromhex("080e11223344")

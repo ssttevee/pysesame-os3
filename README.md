@@ -75,7 +75,7 @@ python -m pip install cryptography
 PYTHONPATH=src python -m unittest discover -s tests
 sh tools/check-wheel.sh
 # In the consuming environment:
-python -m pip install /opt/data/projects/sesame-protocol/dist/sesame_protocol-0.2.0-py3-none-any.whl
+python -m pip install /opt/data/projects/sesame-protocol/dist/sesame_protocol-0.3.0-py3-none-any.whl
 ```
 
 The wheel check builds locally, installs into a new venv, checks dependencies and the typing marker, and runs the tests with isolated imports. No public package release assumed.
