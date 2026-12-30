@@ -47,6 +47,12 @@ def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], 
 - RX accepts 1–19 payload bytes per fragment, 256 assembled bytes maximum. Only initial is plaintext. After login, authenticated publishes for unsupported items consume the RX counter without emitting an event or changing cached state or pending commands. Invalid lengths for known items, repeated INITIAL, unknown opcodes, unexpected replies and authentication failures invalidate the session.
 - Session counters are independent and capped at 40 bits. Repeated challenges are refused within a client lifetime, including across resets (65,536 distinct challenge limit, then fail closed). There is no persistent replay store across process restarts or different clients. This implements the device wire format, not a new security protocol.
 
+## Manual endpoint calibration
+
+Use `Endpoints.sample(status)` on fresh, stopped, fault-free manual pushes from one connection. Capture locked then unlocked, checking age and session in the adapter. `Endpoints(locked, unlocked)` rejects equal or non-int16 values and conservatively excludes the no-target sentinel −32768. Preserve either direction. Only after confirmation send `client.calibrate(pair)` **once**. Require `Reply(Command.CALIBRATE, 0)` and verify `pair.matches(settings)` on a new authenticated settings publish (e.g. reconnect for login settings). Never infer readback from the ACK, cached settings or range flags. Disconnect on uncertainty; don't replay.
+
+Android SDK cfb0426 `SesameProtocols.kt:40`, `CHSesame5Device.kt:27–40,142–143` and gomalock 98629d7 `_const.py:117`, `_sesame5.py:94–96,222–233` agree: encrypted item 80 + two little-endian signed shorts, locked first, no tag or timer. Android updates its local cache on ACK; neither reference establishes an immediate echo. The six-byte settings publish includes the timer, which this command does not write.
+
 ## Sesame 5 mechanical flags
 
 Byte 6 of the seven-byte status is a bit field, not a result code.
