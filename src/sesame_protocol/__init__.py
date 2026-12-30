@@ -3,7 +3,7 @@
 import itertools
 from dataclasses import dataclass, field
 from enum import IntEnum
-from struct import unpack
+from struct import pack, unpack
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
@@ -20,6 +20,7 @@ class NotReady(Exception):
 
 
 class Command(IntEnum):
+    CALIBRATE = 80
     LOCK = 82
     UNLOCK = 83
 
@@ -117,6 +118,36 @@ class Result:
     writes: tuple[bytes, ...] = field(default=(), repr=False)
 
 
+def _position(value: int) -> int:
+    if type(value) is not int or not -32768 < value <= 32767:
+        raise ValueError("invalid endpoint")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Endpoints:
+    """Signed device units in semantic order, never sorted by angle."""
+
+    locked: int
+    unlocked: int
+
+    def __post_init__(self) -> None:
+        if _position(self.locked) == _position(self.unlocked):
+            raise ValueError("identical endpoints")
+
+    @staticmethod
+    def sample(status: Status) -> int:
+        if not status.stopped or status.motor_critical or status.clutch_failed:
+            raise ValueError("unsafe mechanical sample")
+        return _position(status.position)
+
+    def matches(self, settings: Settings) -> bool:
+        return (self.locked, self.unlocked) == (
+            settings.lock_position,
+            settings.unlock_position,
+        )
+
+
 class Client:
     def __init__(self, secret: bytes):
         if not isinstance(secret, bytes) or len(secret) != 16:
@@ -171,13 +202,21 @@ class Client:
     def unlock(self, tag: str = "") -> tuple[bytes, ...]:
         return self._command(Command.UNLOCK, tag)
 
+    def calibrate(self, endpoints: Endpoints) -> tuple[bytes, ...]:
+        return self._send(
+            Command.CALIBRATE, pack("<hh", endpoints.locked, endpoints.unlocked)
+        )
+
     def _command(self, command: Command, tag: str) -> tuple[bytes, ...]:
-        if not self.ready or self._cipher is None:
-            raise NotReady("not ready for command")
         encoded = tag.encode("utf-8")
         if len(encoded) > 20:
             raise ValueError("history tag exceeds 20 bytes")
-        body = bytes([command, len(encoded)]) + encoded
+        return self._send(command, bytes([len(encoded)]) + encoded)
+
+    def _send(self, command: Command, payload: bytes) -> tuple[bytes, ...]:
+        if not self.ready or self._cipher is None:
+            raise NotReady("not ready for command")
+        body = bytes([command]) + payload
         data = self._cipher.encrypt(self._nonce(self._tx), body, b"\x00")
         self._tx += 1
         self._pending = command

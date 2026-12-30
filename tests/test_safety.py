@@ -158,6 +158,48 @@ class Safety(unittest.TestCase):
         self.assertTrue(self.c.ready)
         self.fatal(incoming(2, STATUS))
 
+    def test_calibration_wire_and_readback(self):
+        from sesame_protocol import Endpoints
+
+        self.active()
+        for locked, unlocked in ((-90, 15), (15, -90)):
+            pair = Endpoints(locked, unlocked)
+            self.assertEqual(
+                self.c.calibrate(pair),
+                (
+                    incoming(
+                        0,
+                        bytes([80])
+                        + locked.to_bytes(2, "little", signed=True)
+                        + unlocked.to_bytes(2, "little", signed=True),
+                    ),
+                ),
+            )
+            with self.assertRaises(NotReady):
+                self.c.lock()
+            self.assertEqual(
+                self.c.feed(incoming(2, bytes([7, 80, 0]))).event,
+                Reply(Command.CALIBRATE, 0),
+            )
+            self.assertIsNone(self.c.settings)
+            settings = self.c.feed(incoming(3, bytes.fromhex("0850a6ff0f003c00"))).event
+            self.assertEqual(pair.matches(settings), locked == -90)
+            self.active()
+
+    def test_invalid_calibration(self):
+        from sesame_protocol import Endpoints
+
+        for value in (-32769, -32768, 1, 32768, True, 1.5):
+            with self.assertRaises(ValueError):
+                Endpoints(value, 1)
+        for flags in (0, 17, 24):
+            with self.assertRaises(ValueError):
+                Endpoints.sample(Status(2800, 42, None, flags))
+        self.assertEqual(Endpoints.sample(Status(2800, -42, None, 16)), -42)
+        self.start()
+        with self.assertRaises(NotReady):
+            self.c.calibrate(Endpoints(0, 1))
+
     def test_rejected_command(self):
         self.active()
         before = self.c.status
