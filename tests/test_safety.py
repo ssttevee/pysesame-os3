@@ -84,6 +84,22 @@ class Safety(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, LoginAuthenticationError)
         self.assert_closed()
 
+    def test_authenticated_short_login_rejection(self):
+        self.start()
+        with self.assertRaisesRegex(ProtocolError, "login failed") as caught:
+            self.c.feed(incoming(0, bytes([7, 2, 5])))
+        self.assertIs(type(caught.exception), ProtocolError)
+        self.assert_closed()
+
+    def test_short_login_rejection_with_wrong_key(self):
+        from sesame_protocol import LoginAuthenticationError
+
+        self.c = Client(bytes(16))
+        self.c.feed(INITIAL)
+        with self.assertRaises(LoginAuthenticationError):
+            self.c.feed(incoming(0, bytes([7, 2, 5])))
+        self.assert_closed()
+
     def test_no_secret_repr(self):
         self.start()
         self.assertNotIn(repr(KEY), repr(self.c))

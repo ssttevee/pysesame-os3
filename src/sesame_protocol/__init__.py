@@ -254,9 +254,9 @@ class Client:
             return Result(writes=(b"\x03\x02" + key[:4],))
         if not encrypted or len(data) < 6:
             raise ProtocolError("expected encrypted frame")
-        # A login reply is seven bytes plus the four-byte tag. Truncation
-        # cannot be credential evidence even if decryption would fail.
-        if not self.authenticated and len(data) != 11:
+        # Allow a three-byte rejection or a success with a four-byte
+        # timestamp, each with a four-byte tag. Other lengths are malformed.
+        if not self.authenticated and len(data) not in (7, 11):
             raise ProtocolError("invalid login length")
         try:
             message = self._cipher.decrypt(self._nonce(self._rx), data, b"\x00")
