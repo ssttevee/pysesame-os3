@@ -1,6 +1,6 @@
 import unittest
 
-from sesame_protocol import Advertisement, parse_advertisement
+from pysesame_os3 import Advertisement, parse_advertisement
 
 UUID = bytes(range(16))
 

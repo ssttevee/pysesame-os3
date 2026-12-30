@@ -4,7 +4,7 @@ import unittest
 
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from sesame_protocol import ProtocolError
+from pysesame_os3 import ProtocolError
 
 INITIAL = bytes.fromhex("080e11223344")
 REQUEST = bytes.fromhex(
@@ -30,13 +30,13 @@ class Registration(unittest.TestCase):
         )
 
     def test_complete_exchange(self):
-        from sesame_protocol.registration import recover_candidate
+        from pysesame_os3.registration import recover_candidate
 
         result = recover_candidate(self.key, INITIAL, REQUEST, RESPONSE)
         self.assertEqual(result.hex(), "d6840f6b42f6edafd13116e0e1256520")
 
     def test_incomplete_rejected_or_wrong_exchange(self):
-        from sesame_protocol.registration import recover_candidate
+        from pysesame_os3.registration import recover_candidate
 
         for key, initial, request, response in (
             (self.key, INITIAL[:-1], REQUEST, RESPONSE),

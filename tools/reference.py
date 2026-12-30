@@ -1,4 +1,4 @@
-"""Run only under gomalock 98629d7, never imports sesame_protocol."""
+"""Run only under gomalock 98629d7, never imports pysesame_os3."""
 
 import asyncio
 import json

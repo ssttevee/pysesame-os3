@@ -4,7 +4,7 @@ from uuid import UUID
 
 from test_safety import INITIAL, KEY, LOGIN, STATUS, incoming
 
-import sesame_protocol as sp
+import pysesame_os3 as sp
 
 TOUCH = pack("<BBHhhhB", 8, 81, 2801, 3, 4, 5, 0)
 

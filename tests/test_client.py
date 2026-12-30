@@ -7,7 +7,7 @@ V = json.loads(Path(__file__).with_name("trace.json").read_text())
 
 class ClientTests(unittest.TestCase):
     def setUp(self):
-        from sesame_protocol import Client
+        from pysesame_os3 import Client
 
         self.client = Client(bytes(range(16)))
 
@@ -19,7 +19,7 @@ class ClientTests(unittest.TestCase):
             self.feed(name)
 
     def test_faults_are_independent_of_position_and_battery(self):
-        from sesame_protocol import Status
+        from pysesame_os3 import Status
 
         for flags, position, clutch, critical, low in (
             (0x03, True, True, False, False),
@@ -40,7 +40,7 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual(status.battery_percent, 100)
 
     def test_push(self):
-        from sesame_protocol import Settings, Status
+        from pysesame_os3 import Settings, Status
 
         self.feed("initial")
         self.feed("accepted")
@@ -63,7 +63,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(Status(3000, 0, None, 0).battery_percent, 100)
 
     def test_commands(self):
-        from sesame_protocol import Command, NotReady, Reply
+        from pysesame_os3 import Command, NotReady, Reply
 
         self.active()
         before = self.client.status
@@ -90,7 +90,7 @@ class ClientTests(unittest.TestCase):
         self.assertIs(self.feed("manual").event.locked, False)
 
     def test_guard(self):
-        from sesame_protocol import NotReady
+        from pysesame_os3 import NotReady
 
         for name in ("initial", "accepted", "settings", "open"):
             with self.assertRaises(NotReady):
@@ -98,7 +98,7 @@ class ClientTests(unittest.TestCase):
             self.feed(name)
 
     def test_login(self):
-        from sesame_protocol import Authenticated
+        from pysesame_os3 import Authenticated
 
         self.assertFalse(self.client.authenticated)
         result = self.feed("initial")

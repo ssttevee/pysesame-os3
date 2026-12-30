@@ -12,8 +12,8 @@ py="$work/env/bin/python"
 "$py" -I - <<'PY'
 import sys
 from pathlib import Path
-import sesame_protocol
-module = Path(sesame_protocol.__file__)
+import pysesame_os3
+module = Path(pysesame_os3.__file__)
 assert module.is_relative_to(sys.prefix)
 assert module.with_name('py.typed').is_file()
 print('Installed:', module)

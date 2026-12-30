@@ -4,7 +4,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from cryptography.hazmat.primitives.ciphers.algorithms import AES
 from cryptography.hazmat.primitives.cmac import CMAC
 
-from sesame_protocol import (
+from pysesame_os3 import (
     Client,
     Command,
     NotReady,
@@ -89,7 +89,7 @@ class Safety(unittest.TestCase):
         self.fatal(incoming(0, LOGIN))
 
     def test_only_login_tag_failure_is_auth_error(self):
-        from sesame_protocol import LoginAuthenticationError
+        from pysesame_os3 import LoginAuthenticationError
 
         self.start()
         with self.assertRaises(LoginAuthenticationError):
@@ -117,7 +117,7 @@ class Safety(unittest.TestCase):
         self.assert_closed()
 
     def test_short_login_rejection_with_wrong_key(self):
-        from sesame_protocol import LoginAuthenticationError
+        from pysesame_os3 import LoginAuthenticationError
 
         self.c = Client(bytes(16))
         self.c.feed(INITIAL)
@@ -221,7 +221,7 @@ class Safety(unittest.TestCase):
         self.fatal(incoming(2, STATUS))
 
     def test_calibration_wire_and_readback(self):
-        from sesame_protocol import Endpoints
+        from pysesame_os3 import Endpoints
 
         self.active()
         for locked, unlocked in ((-90, 15), (15, -90)):
@@ -249,7 +249,7 @@ class Safety(unittest.TestCase):
             self.active()
 
     def test_invalid_calibration(self):
-        from sesame_protocol import Endpoints
+        from pysesame_os3 import Endpoints
 
         for value in (-32769, -32768, 1, 32768, True, 1.5):
             with self.assertRaises(ValueError):

@@ -1,4 +1,8 @@
-# sesame-protocol
+# pysesame-os3
+
+Python import: `pysesame_os3`. This replaces the local `sesame-protocol`
+distribution and `sesame_protocol` import; update consumers together. No
+compatibility shim or public index install is required by ha-sesame3.
 
 MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, automatic time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
 
@@ -29,7 +33,7 @@ On each connection, select the **last** characteristic matching `16860002-a5ae-9
 
 ```python
 from collections.abc import Callable
-from sesame_protocol import Client, Reply, Status
+from pysesame_os3 import Client, Reply, Status
 
 
 def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], None]) -> None:
@@ -89,7 +93,7 @@ python -m pip install cryptography
 PYTHONPATH=src python -m unittest discover -s tests
 sh tools/check-wheel.sh
 # In the consuming environment:
-python -m pip install dist/sesame_protocol-0.4.0-py3-none-any.whl
+python -m pip install dist/pysesame_os3-0.5.0-py3-none-any.whl
 ```
 
 For the reproducible lab wheel use Python 3.14, setuptools 84.2.1 and build 1.6.1 in a clean environment: `SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation`.
