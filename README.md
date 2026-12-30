@@ -2,6 +2,14 @@
 
 MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
 
+## Experimental Touch · hardware UNTESTED
+
+Use a separate `TouchClient(secret, model=...)` for each explicitly selected, already provisioned accessory. Same session and disconnect rules below. Models 9 (Touch Pro), 10 (Touch), 25 (Touch 2), 26 (Touch 2 Pro) accept only nine-byte status bodies: little-endian millivolts, signed card, fingerprint and passcode counts (reject negatives), trailing flags ignored. `TouchStatus` exposes only these four measurements. No lock methods, list requests, credential events, biometric enrollment, pairing or mode changes.
+
+Read-only by default. **Protocol only**, on Pro models only, `allow_writes=True` at construction plus `confirm=True` per `add_passcode(pin, name_id, ...)` or `delete_passcode(pin, ...)` permits one outstanding operation after fresh authenticated status. The adapter must verify the target address, model and key and obtain explicit per-operation confirmation. Use 4–16 ASCII digits including leading zeros, never a hex ID. Supply a UUID for the add record's name field; no cloud name mapping is performed. Never log inputs, capture locals or retain packets. Send each returned fragment once. A matching three-byte `Reply` is acceptance/rejection, not proof of persistence. No speculative count update. On uncertainty disconnect, never retry, verify independently. Firmware limits, name interpretation and reply formats are unverified.
+
+Independent implementation based on MIT references: [gomalock](https://github.com/meronepy/gomalock/tree/98629d759cbfbc2999bb3395862d5a1a4dbb9615/src/gomalock) `_const.py`, `_sesametouch.py` for models and counts; [kanshurichard](https://github.com/kanshurichard/ha-sesame5-ble/tree/6406c387425e6354c0049e41af5f170c97ce57ec/custom_components/sesame5_ble) `const.py`, `helpers.py` for item numbers, numeric digit bytes and input bounds; [CANDY HOUSE Android](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/70d84ae2c3f61050a57690418751a16a14309d5c/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/biometric/capability/passcode/CHPassCodeCapableImpl.kt) for F0/00, sized zero-padded ID, UUID rather than free text, and raw ID deletion. No third-party code bundled. Synthetic fixtures only.
+
 ## Adapter contract
 
 Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.

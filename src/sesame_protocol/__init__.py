@@ -4,6 +4,8 @@ import itertools
 from dataclasses import dataclass, field
 from enum import IntEnum
 from struct import unpack
+from typing import Generic, TypeVar
+from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
@@ -22,6 +24,8 @@ class NotReady(Exception):
 class Command(IntEnum):
     LOCK = 82
     UNLOCK = 83
+    DELETE_PASSCODE = 124
+    ADD_PASSCODE = 138
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,12 +116,23 @@ class Status:
 
 
 @dataclass(frozen=True, slots=True)
+class TouchStatus:
+    battery_mv: int
+    cards: int
+    fingerprints: int
+    passcodes: int
+
+
+@dataclass(frozen=True, slots=True)
 class Result:
-    event: Authenticated | Status | Settings | Reply | None = None
+    event: Authenticated | Status | TouchStatus | Settings | Reply | None = None
     writes: tuple[bytes, ...] = field(default=(), repr=False)
 
 
-class Client:
+_State = TypeVar("_State", Status, TouchStatus)
+
+
+class _Session(Generic[_State]):
     def __init__(self, secret: bytes):
         if not isinstance(secret, bytes) or len(secret) != 16:
             raise ValueError("expected a 16-byte secret")
@@ -135,7 +150,7 @@ class Client:
         self._tx = 0
         self._pending: Command | None = None
         self._authenticated = False
-        self._status: Status | None = None
+        self._status: _State | None = None
         self._settings: Settings | None = None
 
     @property
@@ -152,7 +167,7 @@ class Client:
         )
 
     @property
-    def status(self) -> Status | None:
+    def status(self) -> _State | None:
         return self._status
 
     @property
@@ -165,25 +180,18 @@ class Client:
             raise ProtocolError("session exhausted")
         return counter.to_bytes(9, "little") + self._token
 
-    def lock(self, tag: str = "") -> tuple[bytes, ...]:
-        return self._command(Command.LOCK, tag)
-
-    def unlock(self, tag: str = "") -> tuple[bytes, ...]:
-        return self._command(Command.UNLOCK, tag)
-
-    def _command(self, command: Command, tag: str) -> tuple[bytes, ...]:
+    def _send(self, command: Command, payload: bytes) -> tuple[bytes, ...]:
         if not self.ready or self._cipher is None:
             raise NotReady("not ready for command")
-        encoded = tag.encode("utf-8")
-        if len(encoded) > 20:
-            raise ValueError("history tag exceeds 20 bytes")
-        body = bytes([command, len(encoded)]) + encoded
+        body = bytes([command]) + payload
         data = self._cipher.encrypt(self._nonce(self._tx), body, b"\x00")
         self._tx += 1
         self._pending = command
-        if len(data) <= 19:
-            return (b"\x05" + data,)
-        return (b"\x01" + data[:19], b"\x04" + data[19:])
+        return tuple(
+            bytes([(1 if i == 0 else 0) | (4 if i + 19 >= len(data) else 0)])
+            + data[i : i + 19]
+            for i in range(0, len(data), 19)
+        )
 
     def _invalidate(self) -> None:
         self.disconnect()
@@ -240,7 +248,86 @@ class Client:
                 raise ProtocolError("login failed")
             self._authenticated = True
             return Result(Authenticated(int.from_bytes(message[3:], "little")))
+        if (
+            self._pending is not None
+            and len(message) == 3
+            and message[2] <= 9
+            and message[:2] == bytes([7, self._pending])
+        ):
+            reply = Reply(self._pending, message[2])
+            self._pending = None
+            return Result(reply)
         return self._dispatch(message)
+
+    def _dispatch(self, message: bytes) -> Result:
+        raise NotImplementedError
+
+
+class TouchClient(_Session[TouchStatus]):
+    """Experimental Touch family; hardware UNTESTED."""
+
+    def __init__(self, secret: bytes, *, model: int, allow_writes: bool = False):
+        if type(model) is not int or model not in (9, 10, 25, 26):
+            raise ValueError("unsupported Touch model")
+        self._writable = model in (9, 26) and allow_writes is True
+        super().__init__(secret)
+
+    def _digits(self, pin: str, confirm: bool) -> bytes:
+        if not self._writable or confirm is not True or not self.ready:
+            raise NotReady("Touch write not permitted")
+        if (
+            type(pin) is not str
+            or not 4 <= len(pin) <= 16
+            or not pin.isascii()
+            or not pin.isdigit()
+        ):
+            raise ValueError("expected 4–16 ASCII digits")
+        return bytes(ord(digit) - 48 for digit in pin)
+
+    def add_passcode(
+        self, pin: str, name_id: UUID, *, confirm: bool
+    ) -> tuple[bytes, ...]:
+        digits = self._digits(pin, confirm)
+        if not isinstance(name_id, UUID):
+            raise TypeError("expected a name UUID")
+        record = (
+            bytes([240, 0, len(digits)])
+            + digits.ljust(16, b"\0")
+            + b"\x10"
+            + name_id.bytes
+        )
+        return self._send(Command.ADD_PASSCODE, record)
+
+    def delete_passcode(self, pin: str, *, confirm: bool) -> tuple[bytes, ...]:
+        return self._send(Command.DELETE_PASSCODE, self._digits(pin, confirm))
+
+    def _dispatch(self, message: bytes) -> Result:
+        if message[0] == 8 and message[1] not in (14, 81):
+            # Never surface credential records, names, or change notifications.
+            return Result()
+        if message[:2] == b"\x08\x51" and len(message) == 11:
+            mv, cards, fingers, codes, _ = unpack("<HhhhB", message[2:])
+            if min(cards, fingers, codes) < 0:
+                raise ProtocolError("invalid Touch counts")
+            self._status = TouchStatus(mv, cards, fingers, codes)
+            return Result(self._status)
+        raise ProtocolError("unexpected Touch message")
+
+
+class Client(_Session[Status]):
+    def lock(self, tag: str = "") -> tuple[bytes, ...]:
+        return self._command(Command.LOCK, tag)
+
+    def unlock(self, tag: str = "") -> tuple[bytes, ...]:
+        return self._command(Command.UNLOCK, tag)
+
+    def _command(self, command: Command, tag: str) -> tuple[bytes, ...]:
+        if not self.ready:
+            raise NotReady("not ready for command")
+        encoded = tag.encode("utf-8")
+        if len(encoded) > 20:
+            raise ValueError("history tag exceeds 20 bytes")
+        return self._send(command, bytes([len(encoded)]) + encoded)
 
     def _dispatch(self, message: bytes) -> Result:
         # Ignore extension publishes, but never mask INITIAL or malformed known items.
@@ -257,13 +344,4 @@ class Client:
                 mv, position, None if target == -32768 else target, flags
             )
             return Result(self._status)
-        if (
-            self._pending is not None
-            and len(message) == 3
-            and message[2] <= 9
-            and message[:2] == bytes([7, self._pending])
-        ):
-            reply = Reply(self._pending, message[2])
-            self._pending = None
-            return Result(reply)
         raise ProtocolError("unexpected message")
