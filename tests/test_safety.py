@@ -55,6 +55,31 @@ class Safety(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             self.c.feed(INITIAL[:-1] + b"X")
 
+    def test_device_configuration(self):
+        self.active()
+        for bad in (-1, 1, 2, 4, 3601, 65536, False, 3.0):
+            with self.assertRaises(ValueError):
+                self.c.set_auto_lock(bad)
+        for bad in (-1, 2**32, True, 3.5):
+            with self.assertRaises(ValueError):
+                self.c.set_time(bad)
+        for i, (method, value, body) in enumerate(
+            (
+                (self.c.set_auto_lock, 0, b"\x0b\x00\x00"),
+                (self.c.set_auto_lock, 3600, b"\x0b\x10\x0e"),
+                (self.c.set_time, 0x89ABCDEF, b"\x08\xef\xcd\xab\x89"),
+            )
+        ):
+            self.assertEqual(method(value), (incoming(i, body),))
+            with self.assertRaises(NotReady):
+                self.c.lock()
+            code = i % 2
+            reply = self.c.feed(incoming(i + 2, bytes((7, body[0], code))))
+            self.assertEqual(reply.event, Reply(Command(body[0]), code))
+            self.assertIsNone(self.c.settings)
+        self.c.set_time(1)
+        self.fatal(incoming(5, bytes((7, 11, 0))))
+
     def test_bad_credentials(self):
         for bad in (b"", bytes(15), bytes(17), "0" * 16):
             with self.assertRaises(ValueError):

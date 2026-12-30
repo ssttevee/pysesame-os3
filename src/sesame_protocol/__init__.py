@@ -43,8 +43,31 @@ class NotReady(Exception):
     """Command not sent; no fresh status or another reply outstanding."""
 
 
+# Sesame 5 presets in the Android demo's LockSettings; zero disables.
+AUTO_LOCK_SECONDS = (
+    0,
+    3,
+    5,
+    7,
+    10,
+    15,
+    30,
+    60,
+    120,
+    180,
+    240,
+    300,
+    600,
+    900,
+    1800,
+    3600,
+)
+
+
 class Command(IntEnum):
     CALIBRATE = 80
+    TIME = 8
+    AUTO_LOCK = 11
     LOCK = 82
     UNLOCK = 83
 
@@ -221,23 +244,33 @@ class Client:
         return counter.to_bytes(9, "little") + self._token
 
     def lock(self, tag: str = "") -> tuple[bytes, ...]:
-        return self._command(Command.LOCK, tag)
+        return self._motion(Command.LOCK, tag)
 
     def unlock(self, tag: str = "") -> tuple[bytes, ...]:
-        return self._command(Command.UNLOCK, tag)
+        return self._motion(Command.UNLOCK, tag)
 
     def calibrate(self, endpoints: Endpoints) -> tuple[bytes, ...]:
-        return self._send(
+        return self._command(
             Command.CALIBRATE, pack("<hh", endpoints.locked, endpoints.unlocked)
         )
 
-    def _command(self, command: Command, tag: str) -> tuple[bytes, ...]:
+    def set_auto_lock(self, seconds: int) -> tuple[bytes, ...]:
+        if type(seconds) is not int or seconds not in AUTO_LOCK_SECONDS:
+            raise ValueError("unsupported auto-lock delay")
+        return self._command(Command.AUTO_LOCK, seconds.to_bytes(2, "little"))
+
+    def set_time(self, epoch_seconds: int) -> tuple[bytes, ...]:
+        if type(epoch_seconds) is not int or not 0 <= epoch_seconds < 2**32:
+            raise ValueError("expected unsigned 32-bit Unix time")
+        return self._command(Command.TIME, epoch_seconds.to_bytes(4, "little"))
+
+    def _motion(self, command: Command, tag: str) -> tuple[bytes, ...]:
         encoded = tag.encode("utf-8")
         if len(encoded) > 20:
             raise ValueError("history tag exceeds 20 bytes")
-        return self._send(command, bytes([len(encoded)]) + encoded)
+        return self._command(command, bytes([len(encoded)]) + encoded)
 
-    def _send(self, command: Command, payload: bytes) -> tuple[bytes, ...]:
+    def _command(self, command: Command, payload: bytes) -> tuple[bytes, ...]:
         if not self.ready or self._cipher is None:
             raise NotReady("not ready for command")
         body = bytes([command]) + payload
