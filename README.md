@@ -4,7 +4,9 @@ MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for th
 
 ## Adapter contract
 
-Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. Write each returned packet once, in order, without response to `16860002-a5ae-9856-b6d3-dbb4c676993e`. No packet logging: login bytes contain authentication material.
+Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.
+
+On each connection, select the **last** characteristic matching `16860002-a5ae-9856-b6d3-dbb4c676993e` under FD81. Write each returned packet once, in order, without response to that **object**, not by UUID. Some firmware exposes a duplicate first characteristic that acknowledges writes but does nothing (Android SDK `BleLink.subscribe`).
 
 ```python
 from collections.abc import Callable
@@ -27,11 +29,12 @@ def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], 
         client.disconnect()  # the adapter also closes the actual link
 ```
 
-- `Client(secret: bytes)` raises `ValueError` for an invalid key shape. `feed(frame: bytes) -> Result` returns `writes: tuple[bytes, ...]` and one immutable `event` or `None` (partial frame, initial challenge or ignored two-byte OPS setting). `Authenticated(timestamp)` reports the device timestamp, **not** lock availability. Wait for `client.status is not None` on this connection. `client.authenticated` and `client.ready` are different.
+- `Client(secret: bytes)` raises `ValueError` for an invalid key shape. `feed(frame: bytes) -> Result` returns `writes: tuple[bytes, ...]` and one immutable `event` or `None` (partial frame, initial challenge or ignored publish such as the two-byte OPS setting). `Authenticated(timestamp)` reports the device timestamp, **not** lock availability. Wait for `client.status is not None` on this connection. `client.authenticated` and `client.ready` are different.
 - `Settings(lock_position, unlock_position, auto_lock_seconds)` and `Status(battery_mv, position, target, flags)` are also available as `client.settings` and `client.status`. Signed positions use device units; target `-32768` becomes `None`. `battery_mv` is the raw per-cell value; `battery_percent` is a clamped, interpolated integer estimate. `in_lock_range` and `in_unlock_range` are independent. `locked: bool | None` is unknown for both or neither. `stopped` exposes the stop bit. Every status push produces a new event, even without a command or a change.
 - Only on explicit user intent, call `client.lock(tag)` or `client.unlock(tag)` and write the returned `tuple[bytes, ...]`. Optional history tag defaults to `""`, max 20 UTF-8 bytes (`ValueError` otherwise). `NotReady` means no command generated: need authenticated status, no partial packet and no pending reply. `Reply(command: Command, result: int)` matches `Command.LOCK` or `Command.UNLOCK`; zero means accepted, nonzero rejected. It releases the reply slot but **never** updates status.
 - The adapter must serialize through physical confirmation, not just until `ready` returns. Track a per-connection notification sequence at dispatch. Require both acceptance and a new matching unambiguous `Status` after dispatch (allow either order); never use cached status or target as confirmation. Bound login, reassembly, reply and confirmation waits. On lost writes, timeout, link loss or `ProtocolError`, invalidate availability, discard queued work, close the link and call `disconnect()` before reconnecting. Do not resend. Fatal input clears state immediately and latches failure until reset.
-- RX accepts 1–19 payload bytes per fragment, 256 assembled bytes maximum. Only initial is plaintext. Unsupported messages and noncanonical lengths fail closed. Session counters are independent and capped at 40 bits. Repeated challenges are refused within a client lifetime, including across resets (65,536 distinct challenge limit, then fail closed). There is no persistent replay store across process restarts or different clients. This implements the device wire format, not a new security protocol.
+- RX accepts 1–19 payload bytes per fragment, 256 assembled bytes maximum. Only initial is plaintext. After login, authenticated publishes for unsupported items consume the RX counter without emitting an event or changing cached state or pending commands. Invalid lengths for known items, repeated INITIAL, unknown opcodes, unexpected replies and authentication failures invalidate the session.
+- Session counters are independent and capped at 40 bits. Repeated challenges are refused within a client lifetime, including across resets (65,536 distinct challenge limit, then fail closed). There is no persistent replay store across process restarts or different clients. This implements the device wire format, not a new security protocol.
 
 ## Reproduce
 

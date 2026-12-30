@@ -4,7 +4,15 @@ from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from cryptography.hazmat.primitives.ciphers.algorithms import AES
 from cryptography.hazmat.primitives.cmac import CMAC
 
-from sesame_protocol import Client, Command, NotReady, ProtocolError, Reply
+from sesame_protocol import (
+    Client,
+    Command,
+    NotReady,
+    ProtocolError,
+    Reply,
+    Result,
+    Status,
+)
 
 KEY = bytes(range(16))
 TOKEN = b"ABCD"
@@ -100,6 +108,9 @@ class Safety(unittest.TestCase):
     def test_authenticated_malformed(self):
         for message in (
             b"",
+            bytes([8]),
+            bytes([9, 250, 1]),
+            bytes([8, 92, 1]),
             LOGIN,
             STATUS[:-1],
             STATUS + b"x",
@@ -158,12 +169,34 @@ class Safety(unittest.TestCase):
         self.c.lock()
         self.fatal(incoming(3, bytes([7, 83, 0])))
 
-    def test_optional_ops_publish(self):
+    def test_ignored_publishes_preserve_session(self):
+        for item in (19, 20, 92, 202, 206, 250):
+            for pending in (False, True):
+                with self.subTest(item=item, pending=pending):
+                    self.active()
+                    settings = self.c.feed(incoming(2, bytes([8, 80]) + bytes(6))).event
+                    before = self.c.status
+                    if pending:
+                        self.c.lock()
+                    packet = incoming(3, bytes([8, item, 1, 0]))
+                    self.assertEqual(self.c.feed(packet), Result())
+                    self.assertTrue(self.c.authenticated)
+                    self.assertEqual(self.c.ready, not pending)
+                    self.assertIs(self.c.status, before)
+                    self.assertIs(self.c.settings, settings)
+                    self.assertIsInstance(
+                        self.c.feed(incoming(4, STATUS)).event, Status
+                    )
+                    if pending:
+                        reply = self.c.feed(incoming(5, bytes([7, 82, 0])))
+                        self.assertEqual(reply.event, Reply(Command.LOCK, 0))
+                    self.assertTrue(self.c.ready)
+
+    def test_ignored_publish_cannot_be_replayed(self):
         self.active()
-        before = self.c.status
-        self.assertIsNone(self.c.feed(incoming(2, bytes([8, 92, 1, 0]))).event)
-        self.assertIs(self.c.status, before)
-        self.c.feed(incoming(3, STATUS))
+        packet = incoming(2, bytes([8, 250, 1]))
+        self.assertEqual(self.c.feed(packet), Result())
+        self.fatal(packet)
 
     def test_partial_push_blocks_command(self):
         self.active()

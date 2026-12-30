@@ -231,6 +231,9 @@ class Client:
         return self._dispatch(message)
 
     def _dispatch(self, message: bytes) -> Result:
+        # Ignore extension publishes, but never mask INITIAL or malformed known items.
+        if message[0] == 8 and message[1] not in (14, 80, 81, 92):
+            return Result()
         if message[:2] == b"\x08\x5c" and len(message) == 4:
             return Result()  # optional OPS control setting; not mechanical status
         if message[:2] == b"\x08\x50" and len(message) == 8:
