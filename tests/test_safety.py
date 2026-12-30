@@ -1,0 +1,187 @@
+import unittest
+
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+from cryptography.hazmat.primitives.ciphers.algorithms import AES
+from cryptography.hazmat.primitives.cmac import CMAC
+
+from sesame_protocol import Client, Command, NotReady, ProtocolError, Reply
+
+KEY = bytes(range(16))
+TOKEN = b"ABCD"
+INITIAL = b"\x03\x08\x0e" + TOKEN
+LOGIN = bytes([7, 2, 0, 1, 2, 3, 4])
+STATUS = bytes([8, 81, 0, 11, 0, 128, 1, 0, 18])
+
+
+def incoming(count, message, token=TOKEN):
+    mac = CMAC(AES(KEY))
+    mac.update(token)
+    nonce = count.to_bytes(9, "little") + token
+    return b"\x05" + AESCCM(mac.finalize(), tag_length=4).encrypt(
+        nonce, message, b"\x00"
+    )
+
+
+class Safety(unittest.TestCase):
+    def start(self):
+        self.c = Client(KEY)
+        self.c.feed(INITIAL)
+
+    def active(self):
+        self.start()
+        self.c.feed(incoming(0, LOGIN))
+        self.c.feed(incoming(1, STATUS))
+
+    def assert_closed(self):
+        self.assertIsNone(self.c.status)
+        self.assertIsNone(self.c.settings)
+        self.assertFalse(self.c.authenticated)
+        self.assertFalse(self.c.ready)
+        with self.assertRaises(NotReady):
+            self.c.unlock()
+
+    def fatal(self, packet):
+        with self.assertRaises(ProtocolError):
+            self.c.feed(packet)
+        self.assert_closed()
+        with self.assertRaises(ProtocolError):
+            self.c.feed(INITIAL[:-1] + b"X")
+
+    def test_bad_credentials(self):
+        for bad in (b"", bytes(15), bytes(17), "0" * 16):
+            with self.assertRaises(ValueError):
+                Client(bad)
+        self.c = Client(bytes(16))
+        self.c.feed(INITIAL)
+        self.fatal(incoming(0, LOGIN))
+
+    def test_no_secret_repr(self):
+        self.start()
+        self.assertNotIn(repr(KEY), repr(self.c))
+        self.assertNotIn(KEY.hex(), repr(self.c))
+
+    def test_handshake(self):
+        for packet in (
+            INITIAL[:-1],
+            INITIAL + b"x",
+            incoming(0, LOGIN),
+            b"\x03" + LOGIN,
+        ):
+            self.c = Client(KEY)
+            self.fatal(packet)
+        for packet in (
+            INITIAL,
+            b"\x03" + LOGIN,
+            incoming(0, STATUS),
+            incoming(0, LOGIN[:-1]),
+            incoming(0, bytes([7, 2, 4, 0, 0, 0, 0])),
+        ):
+            self.start()
+            self.fatal(packet)
+
+    def test_active_bad_frame(self):
+        for packet in (
+            b"",
+            b"\x05",
+            b"\x05x",
+            b"\x03" + STATUS,
+            b"\x07x",
+            b"\x85x",
+            b"\x04x",
+            b"\x00x",
+            b"\x01" + bytes(20),
+            incoming(1, STATUS),
+            incoming(2, STATUS)[:-1] + b"x",
+            INITIAL,
+        ):
+            self.active()
+            self.fatal(packet)
+
+    def test_authenticated_malformed(self):
+        for message in (
+            b"",
+            LOGIN,
+            STATUS[:-1],
+            STATUS + b"x",
+            bytes([8, 80]),
+            bytes([7, 82, 0]),
+            bytes([8, 14]) + TOKEN,
+        ):
+            self.active()
+            self.fatal(incoming(2, message))
+
+    def test_reassembly(self):
+        self.start()
+        packet = incoming(0, LOGIN)
+        self.assertIsNone(self.c.feed(b"\x01" + packet[1:3]).event)
+        self.assertIsNone(self.c.feed(b"\x00" + packet[3:6]).event)
+        self.assertFalse(self.c.authenticated)
+        self.c.feed(b"\x04" + packet[6:])
+        self.assertTrue(self.c.authenticated)
+
+    def test_bound_and_restart(self):
+        self.active()
+        self.c.feed(b"\x01x")
+        self.fatal(b"\x01y")
+        self.active()
+        self.c.feed(b"\x01" + bytes(19))
+        for _ in range(12):
+            self.c.feed(b"\x00" + bytes(19))
+        self.fatal(b"\x00" + bytes(10))
+
+    def test_disconnect(self):
+        self.active()
+        self.c.feed(incoming(2, bytes([8, 80]) + bytes(6)))
+        self.assertIsNotNone(self.c.settings)
+        self.c.lock()
+        self.c.feed(b"\x01x")
+        self.c.disconnect()
+        self.assert_closed()
+        self.fatal(INITIAL)
+        self.c.disconnect()
+        new = b"WXYZ"
+        self.assertEqual(len(self.c.feed(INITIAL[:3] + new).writes), 1)
+        self.assertFalse(self.c.feed(incoming(0, LOGIN, new)).writes)
+        self.assertFalse(self.c.ready)
+        self.assertFalse(self.c.feed(incoming(1, STATUS, new)).writes)
+        self.assertTrue(self.c.ready)
+        self.fatal(incoming(2, STATUS))
+
+    def test_rejected_command(self):
+        self.active()
+        before = self.c.status
+        self.c.unlock()
+        self.assertEqual(
+            self.c.feed(incoming(2, bytes([7, 83, 7]))).event, Reply(Command.UNLOCK, 7)
+        )
+        self.assertIs(self.c.status, before)
+        self.c.lock()
+        self.fatal(incoming(3, bytes([7, 83, 0])))
+
+    def test_optional_ops_publish(self):
+        self.active()
+        before = self.c.status
+        self.assertIsNone(self.c.feed(incoming(2, bytes([8, 92, 1, 0]))).event)
+        self.assertIs(self.c.status, before)
+        self.c.feed(incoming(3, STATUS))
+
+    def test_partial_push_blocks_command(self):
+        self.active()
+        frame = incoming(2, STATUS)
+        self.c.feed(b"\x01" + frame[1:4])
+        with self.assertRaises(NotReady):
+            self.c.lock()
+        self.c.feed(b"\x04" + frame[4:])
+        self.assertTrue(self.c.ready)
+
+    def test_invalid_result(self):
+        self.active()
+        self.c.lock()
+        self.fatal(incoming(2, bytes([7, 82, 255])))
+
+    def test_exhaustion(self):
+        self.active()
+        self.c._tx = 1 << 40
+        with self.assertRaises(ProtocolError):
+            self.c.lock()
+        self.assert_closed()

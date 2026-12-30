@@ -1,0 +1,22 @@
+{
+  "initial": "03080e01234567",
+  "login": [
+    "0302b0eb668c"
+  ],
+  "accepted": "05a2dd0899087ea91c569d34",
+  "settings": "05b9402bb2f24114c444deabe6",
+  "open": "05113aa51311ecbfbe43973c7c90",
+  "lock": [
+    "01f7cb69bb891bcc1c7c0895057a9a4e62a5fcd7",
+    "04e9d75f16ecbe9d"
+  ],
+  "lock_ack": "05a6b6bd18a27dbb",
+  "moving": "0544860466497aebda29156a98c8",
+  "closed": "054e741c26b59fd07e1c8fadacf5",
+  "unlock": [
+    "05e210959da793"
+  ],
+  "unlock_ack": "050a354ecad8e879",
+  "both": "05f38bd55ffd12ef9ae6b4cb5ebe",
+  "manual": "052d02b9174f5396ac60c3947379"
+}
