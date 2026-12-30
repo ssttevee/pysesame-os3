@@ -11,6 +11,8 @@ It returns `Advertisement(model, registered, uuid)` or `None` for short data, un
 
 `LoginAuthenticationError` subclasses `ProtocolError` and identifies a failed authentication tag during login only. Malformed messages, authenticated but unexpected login replies and post-login failures remain general protocol errors. Drop the link in all cases; do not infer bad credentials from a generic error or parse the message text.
 
+[First registration and ownership recovery](REGISTRATION.md): offline transcript validation only. No claim or reset writes.
+
 ## Adapter contract
 
 Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.
