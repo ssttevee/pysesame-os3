@@ -2,6 +2,8 @@
 
 MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
 
+[First registration and ownership recovery](REGISTRATION.md): offline transcript validation only. No claim or reset writes.
+
 ## Adapter contract
 
 Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.
