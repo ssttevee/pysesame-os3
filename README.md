@@ -2,6 +2,15 @@
 
 MIT · Python 3.11+ · `cryptography` only. A synchronous Sans-I/O client for the Sesame 5 family OS3 lock protocol (5, 5 Pro, 5 US), using an existing local 16-byte secret. No scanner, registration, time sync, polling, retries, event loop or transport. Not for cloud-authorized guest keys or OS2.
 
+## Discovery and login failures
+
+Pass the bytes under manufacturer ID `0x055A` (without that ID) to `parse_advertisement`.
+It returns `Advertisement(model, registered, uuid)` or `None` for short data, unsupported models or placeholder IDs (all zero or all FF, a local safeguard). The UUID is 16 bytes in wire order. Discovery is unauthenticated; neither an ID nor a registration bit authorizes ownership or proves a key works.
+
+[Android CHadv](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/cfb0426bdcf093255e9443fb8771a0012adacff4/sesameSdk/src/main/java/co/candyhouse/sesame/ble/Sesame2BleAdvertisement.kt#L29-L70) selects 5, Pro and US by byte 0 (5, 7, 16; `CHDeviceProtocols.kt` lines 53–66,114–115), checks byte 2 **bit 0**, and takes bytes 3–18. Follow that layout including nonzero byte 1 and trailing data, preserving earlier discovery compatibility. [gomalock](https://github.com/meronepy/gomalock/blob/98629d759cbfbc2999bb3395862d5a1a4dbb9615/src/gomalock/_protocol_types.py#L46-L52) instead requires exactly `<HB16s` and treats any nonzero flag byte as registered. Both agree for `07 00 01`; `07 01 00` and `07 00 02` report **unregistered** Pro here. These are synthetic cases, not firmware captures.
+
+`LoginAuthenticationError` subclasses `ProtocolError` and identifies a failed authentication tag during login only. Malformed messages, authenticated but unexpected login replies and post-login failures remain general protocol errors. Drop the link in all cases; do not infer bad credentials from a generic error or parse the message text.
+
 ## Adapter contract
 
 Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.

@@ -63,6 +63,27 @@ class Safety(unittest.TestCase):
         self.c.feed(INITIAL)
         self.fatal(incoming(0, LOGIN))
 
+    def test_only_login_tag_failure_is_auth_error(self):
+        from sesame_protocol import LoginAuthenticationError
+
+        self.start()
+        with self.assertRaises(LoginAuthenticationError):
+            self.c.feed(incoming(0, LOGIN, b"WXYZ"))
+        self.assert_closed()
+        for packet in (
+            incoming(0, STATUS), incoming(0, LOGIN[:-1]), b"\x05x",
+            incoming(0, LOGIN, b"WXYZ")[:-1],
+        ):
+            self.start()
+            with self.assertRaises(ProtocolError) as caught:
+                self.c.feed(packet)
+            self.assertNotIsInstance(caught.exception, LoginAuthenticationError)
+        self.active()
+        with self.assertRaises(ProtocolError) as caught:
+            self.c.feed(incoming(2, STATUS, b"WXYZ"))
+        self.assertNotIsInstance(caught.exception, LoginAuthenticationError)
+        self.assert_closed()
+
     def test_no_secret_repr(self):
         self.start()
         self.assertNotIn(repr(KEY), repr(self.c))

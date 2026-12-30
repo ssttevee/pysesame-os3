@@ -11,8 +11,32 @@ from cryptography.hazmat.primitives.ciphers.algorithms import AES
 from cryptography.hazmat.primitives.cmac import CMAC
 
 
+@dataclass(frozen=True, slots=True)
+class Advertisement:
+    """Unauthenticated Sesame 5 family identity, UUID in wire order."""
+
+    model: int
+    registered: bool
+    uuid: bytes = field(repr=False)
+
+
+def parse_advertisement(data: bytes) -> Advertisement | None:
+    """Decode the 0x055A manufacturer value (company ID already removed)."""
+    if not isinstance(data, bytes) or len(data) < 19 or data[0] not in (5, 7, 16):
+        return None
+    uuid = data[3:19]
+    if uuid in (bytes(16), b"\xff" * 16):
+        return None
+    # Android CHadv: one-byte model, flags at offset 2 (bit 1 is separate).
+    return Advertisement(data[0], bool(data[2] & 1), uuid)
+
+
 class ProtocolError(Exception):
     """Fatal wire error. Drop the connection."""
+
+
+class LoginAuthenticationError(ProtocolError):
+    """Login message failed authentication; not proof of an incorrect key."""
 
 
 class NotReady(Exception):
@@ -230,9 +254,15 @@ class Client:
             return Result(writes=(b"\x03\x02" + key[:4],))
         if not encrypted or len(data) < 6:
             raise ProtocolError("expected encrypted frame")
+        # A login reply is seven bytes plus the four-byte tag. Truncation
+        # cannot be credential evidence even if decryption would fail.
+        if not self.authenticated and len(data) != 11:
+            raise ProtocolError("invalid login length")
         try:
             message = self._cipher.decrypt(self._nonce(self._rx), data, b"\x00")
         except InvalidTag:
+            if not self.authenticated:
+                raise LoginAuthenticationError("unauthenticated login response") from None
             raise ProtocolError("authentication failed") from None
         self._rx += 1
         if not self.authenticated:
