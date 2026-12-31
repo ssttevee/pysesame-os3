@@ -55,6 +55,45 @@ class Safety(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             self.c.feed(INITIAL[:-1] + b"X")
 
+    def test_contact(self):
+        self.active()
+        for i, opened in enumerate((True, False)):
+            item = 90 if opened else 91
+            self.assertEqual(self.c.report_contact(opened), (incoming(i, bytes([item])),))
+            self.assertTrue(self.c.ready)
+        self.c.unlock()
+        with self.assertRaises(NotReady):
+            self.c.report_contact(True)
+        for i, item in enumerate((90, 91)):
+            event = self.c.feed(incoming(i + 2, bytes([7, item, i]))).event
+            self.assertNotIsInstance(event, Reply)
+            self.assertEqual(event.result, i)
+            self.assertFalse(self.c.ready)
+        reply = self.c.feed(incoming(4, bytes([7, 83, 0]))).event
+        self.assertEqual(reply, Reply(Command.UNLOCK, 0))
+        self.c.disconnect()
+        with self.assertRaises(NotReady):
+            self.c.report_contact(False)
+
+    def test_ops(self):
+        self.active()
+        for bad in (True, 5.0, 0, 65535, 10):
+            with self.assertRaises(ValueError):
+                self.c.set_ops_delay(bad)
+        for bad in (0, 1, None, "off"):
+            with self.assertRaises(ValueError):
+                self.c.report_contact(bad)
+        before = self.c.feed(incoming(2, bytes([8, 92, 255, 255]))).event
+        self.assertEqual(before.raw, 65535)
+        self.assertEqual(self.c.set_ops_delay(5), (incoming(0, bytes([92, 5, 0])),))
+        self.assertEqual(self.c.feed(incoming(3, bytes([7, 92, 0]))).event.result, 0)
+        self.assertIs(self.c.ops_delay, before)
+        self.c.feed(incoming(4, bytes([8, 92, 5, 0])))
+        self.assertEqual(self.c.ops_delay.raw, 5)
+        self.assertIsNone(self.c.settings)
+        self.c.disconnect()
+        self.assertIsNone(self.c.ops_delay)
+
     def test_device_configuration(self):
         self.active()
         for bad in (-1, 1, 2, 4, 3601, 65536, False, 3.0):
@@ -274,7 +313,7 @@ class Safety(unittest.TestCase):
         self.fatal(incoming(3, bytes([7, 83, 0])))
 
     def test_ignored_publishes_preserve_session(self):
-        for item in (19, 20, 92, 202, 206, 250):
+        for item in (19, 20, 202, 206, 250):
             for pending in (False, True):
                 with self.subTest(item=item, pending=pending):
                     self.active()

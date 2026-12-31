@@ -72,6 +72,9 @@ class Command(IntEnum):
     AUTO_LOCK = 11
     LOCK = 82
     UNLOCK = 83
+    DOOR_OPEN = 90
+    DOOR_CLOSED = 91
+    OPS_CONTROL = 92
     DELETE_PASSCODE = 124
     ADD_PASSCODE = 138
 
@@ -172,8 +175,25 @@ class TouchStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class OpsDelay:
+    """Raw device setting, not a countdown or contact state."""
+
+    raw: int
+
+
+@dataclass(frozen=True, slots=True)
+class ContactReply:
+    """Optional, possibly late; never completes an outstanding command."""
+
+    command: Command
+    result: int
+
+
+@dataclass(frozen=True, slots=True)
 class Result:
-    event: Authenticated | Status | TouchStatus | Settings | Reply | None = None
+    event: (
+        Authenticated | Status | TouchStatus | Settings | OpsDelay | ContactReply | Reply | None
+    ) = None
     writes: tuple[bytes, ...] = field(default=(), repr=False)
 
 
@@ -399,6 +419,30 @@ class TouchClient(_Session[TouchStatus]):
 
 
 class Client(_Session[Status]):
+    def disconnect(self) -> None:
+        super().disconnect()
+        self._ops_delay: OpsDelay | None = None
+        self._reports: dict[Command, int] = {}
+
+    @property
+    def ops_delay(self) -> OpsDelay | None:
+        return self._ops_delay
+
+    def set_ops_delay(self, seconds: int) -> tuple[bytes, ...]:
+        if type(seconds) is not int or seconds != 5:
+            raise ValueError("unsupported post-close delay")
+        return self._send(Command.OPS_CONTROL, pack("<H", seconds))
+
+    def report_contact(self, opened: bool) -> tuple[bytes, ...]:
+        """Serialize the write externally. Normal firmware sends no reply."""
+        if type(opened) is not bool:
+            raise ValueError("expected a contact edge")
+        item = Command.DOOR_OPEN if opened else Command.DOOR_CLOSED
+        packets = self._send(item, b"")
+        self._pending = None
+        self._reports[item] = self._reports.get(item, 0) + 1
+        return packets
+
     def calibrate(self, endpoints: Endpoints) -> tuple[bytes, ...]:
         return self._send(
             Command.CALIBRATE, pack("<hh", endpoints.locked, endpoints.unlocked)
@@ -429,11 +473,17 @@ class Client(_Session[Status]):
         return self._send(command, bytes([len(encoded)]) + encoded)
 
     def _dispatch(self, message: bytes) -> Result:
+        if len(message) == 3 and message[0] == 7 and message[2] <= 9:
+            for item, count in self._reports.items():
+                if count and message[1] == item:
+                    self._reports[item] -= 1
+                    return Result(ContactReply(item, message[2]))
         # Ignore extension publishes, but never mask INITIAL or malformed known items.
         if message[0] == 8 and message[1] not in (14, 80, 81, 92):
             return Result()
         if message[:2] == b"\x08\x5c" and len(message) == 4:
-            return Result()  # optional OPS control setting; not mechanical status
+            self._ops_delay = OpsDelay(int.from_bytes(message[2:], "little"))
+            return Result(self._ops_delay)
         if message[:2] == b"\x08\x50" and len(message) == 8:
             self._settings = Settings(*unpack("<hhh", message[2:]))
             return Result(self._settings)

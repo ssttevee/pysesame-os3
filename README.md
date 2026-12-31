@@ -25,6 +25,19 @@ Read-only by default. **Protocol only**, on Pro models only, `allow_writes=True`
 
 Independent implementation based on MIT references: [gomalock](https://github.com/meronepy/gomalock/tree/98629d759cbfbc2999bb3395862d5a1a4dbb9615/src/gomalock) `_const.py`, `_sesametouch.py` for models and counts; [kanshurichard](https://github.com/kanshurichard/ha-sesame5-ble/tree/6406c387425e6354c0049e41af5f170c97ce57ec/custom_components/sesame5_ble) `const.py`, `helpers.py` for item numbers, numeric digit bytes and input bounds; [CANDY HOUSE Android](https://github.com/CANDY-HOUSE/SesameSDK_Android_with_DemoApp/blob/70d84ae2c3f61050a57690418751a16a14309d5c/sesameSdk/src/main/java/co/candyhouse/sesame/ble/os3/biometric/capability/passcode/CHPassCodeCapableImpl.kt) for F0/00, sized zero-padded ID, UUID rather than free text, and raw ID deletion. No third-party code bundled. Synthetic fixtures only.
 
+## Open Sensor reports (locks only)
+
+`Client.report_contact(opened: bool)` sends bare item 90 (open) or 91 (closed).
+Serialize through write completion, but do not wait for a reply. Only a detached
+5 US was tested: status without an ACK. Optional `ContactReply` events are
+session-scoped, possibly late and not proof of any particular edge. A nonzero
+result indicates rejection. Never replay on uncertainty. These reports can
+affect physical locking even after disconnect. Never send a snapshot as an edge.
+
+`client.ops_delay` is an authenticated `OpsDelay(raw)` publish (unsigned item
+92), separate from `Settings`. Only `set_ops_delay(5)` is supported. Require
+explicit permission, a successful `Reply` and fresh matching readback.
+
 ## Adapter contract
 
 Keep one `Client` per device across connections. Serialize calls and discard callbacks from old connections. Subscribe to `16860003-a5ae-9856-b6d3-dbb4c676993e` under service FD81. Feed **one notification** at a time. No packet logging: login bytes contain authentication material.
@@ -52,7 +65,7 @@ def example(secret: bytes, notifications: list[bytes], write: Callable[[bytes], 
         client.disconnect()  # the adapter also closes the actual link
 ```
 
-- `Client(secret: bytes)` raises `ValueError` for an invalid key shape. `feed(frame: bytes) -> Result` returns `writes: tuple[bytes, ...]` and one immutable `event` or `None` (partial frame, initial challenge or ignored publish such as the two-byte OPS setting). `Authenticated(timestamp)` reports the device timestamp, **not** lock availability. Wait for `client.status is not None` on this connection. `client.authenticated` and `client.ready` are different.
+- `Client(secret: bytes)` raises `ValueError` for an invalid key shape. `feed(frame: bytes) -> Result` returns `writes: tuple[bytes, ...]` and one immutable `event` or `None` (partial frame, initial challenge or ignored extension publish). `Authenticated(timestamp)` reports the device timestamp, **not** lock availability. Wait for `client.status is not None` on this connection. `client.authenticated` and `client.ready` are different.
 - `Settings(lock_position, unlock_position, auto_lock_seconds)` and `Status(battery_mv, position, target, flags)` are also available as `client.settings` and `client.status`. Signed positions use device units; target `-32768` becomes `None`. `battery_mv` is the raw per-cell value; `battery_percent` is a clamped, interpolated integer estimate. `in_lock_range` and `in_unlock_range` are independent. `locked: bool | None` is unknown for both or neither. `stopped` exposes the stop bit. Every status push produces a new event, even without a command or a change.
 - Only on explicit user intent, call `client.lock(tag)` or `client.unlock(tag)` and write the returned `tuple[bytes, ...]`. Optional history tag defaults to `""`, max 20 UTF-8 bytes (`ValueError` otherwise). `NotReady` means no command generated: need authenticated status, no partial packet and no pending reply. `Reply(command: Command, result: int)` matches `Command.LOCK` or `Command.UNLOCK`; zero means accepted, nonzero rejected. It releases the reply slot but **never** updates status.
 - The adapter must serialize through physical confirmation, not just until `ready` returns. Track a per-connection notification sequence at dispatch. Require both acceptance and a new matching unambiguous `Status` after dispatch (allow either order); never use cached status or target as confirmation. Bound login, reassembly, reply and confirmation waits. On lost writes, timeout, link loss or `ProtocolError`, invalidate availability, discard queued work, close the link and call `disconnect()` before reconnecting. Do not resend. Fatal input clears state immediately and latches failure until reset.
@@ -93,7 +106,7 @@ python -m pip install cryptography
 PYTHONPATH=src python -m unittest discover -s tests
 sh tools/check-wheel.sh
 # In the consuming environment:
-python -m pip install dist/pysesame_os3-0.5.0-py3-none-any.whl
+python -m pip install dist/pysesame_os3-0.6.0-py3-none-any.whl
 ```
 
 For the reproducible lab wheel use Python 3.14, setuptools 84.2.1 and build 1.6.1 in a clean environment: `SOURCE_DATE_EPOCH=1700000000 python -m build --wheel --no-isolation`.
